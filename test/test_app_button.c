@@ -12,6 +12,7 @@
 #include "mock_ruuvi_interface_power.h"
 #include "mock_ruuvi_interface_scheduler.h"
 #include "mock_ruuvi_interface_timer.h"
+#include "mock_ruuvi_interface_rtc.h"
 #include "mock_ruuvi_task_button.h"
 #include "mock_ruuvi_task_gpio.h"
 
@@ -24,6 +25,7 @@ extern rt_button_init_t m_init_data;
 void setUp (void)
 {
     ri_log_Ignore();
+    ri_rtc_millis_IgnoreAndReturn (0);
     ri_error_to_string_IgnoreAndReturn (0);
 }
 
@@ -141,4 +143,36 @@ void test_button_handler_enable_config_release()
     app_comms_configure_next_enable_ExpectAndReturn (RD_SUCCESS);
     button_handler (&evt, sizeof (evt));
     TEST_ASSERT (0 == m_button_action.factory_reset);
+}
+void test_eventtag_short_press_records_event (void)
+{
+    const ri_gpio_state_t states[] = RB_BUTTONS_ACTIVE_STATE;
+    const ri_gpio_slope_t active = (RI_GPIO_HIGH == states[0])
+                                  ? RI_GPIO_SLOPE_LOTOHI : RI_GPIO_SLOPE_HITOLO;
+    const ri_gpio_slope_t inactive = (RI_GPIO_HIGH == states[0])
+                                    ? RI_GPIO_SLOPE_HITOLO : RI_GPIO_SLOPE_LOTOHI;
+    ri_gpio_evt_t evt = {.pin = RB_BUTTON_ENABLE_CONFIG, .slope = active};
+    const uint32_t before = eventtag_event_count();
+    eventtag_event_t event = {0};
+
+    ri_rtc_millis_StopIgnore();
+    ri_rtc_millis_ExpectAndReturn (1000);
+    app_led_interaction_signal_Expect (true);
+    ri_timer_stop_ExpectAndReturn (m_button_timer, RD_SUCCESS);
+    ri_timer_start_ExpectAndReturn (m_button_timer, APP_BUTTON_LONG_PRESS_TIME_MS,
+                                    &m_button_action, RD_SUCCESS);
+    button_handler (&evt, sizeof (evt));
+    evt.slope = inactive;
+    ri_rtc_millis_ExpectAndReturn (1200);
+    app_led_interaction_signal_Expect (false);
+    ri_timer_stop_ExpectAndReturn (m_button_timer, RD_SUCCESS);
+    app_comms_configure_next_enable_ExpectAndReturn (RD_SUCCESS);
+    button_handler (&evt, sizeof (evt));
+
+    TEST_ASSERT_EQUAL_UINT32 (before + 1U, eventtag_event_count());
+    TEST_ASSERT_TRUE (eventtag_event_get (before + 1U, &event));
+    TEST_ASSERT_EQUAL_UINT32 (before + 1U, event.sequence);
+    TEST_ASSERT_EQUAL_UINT64 (1000, event.uptime_ms);
+    TEST_ASSERT_FALSE (eventtag_event_get (0, &event));
+    TEST_ASSERT_FALSE (eventtag_event_get (before + 2U, &event));
 }
