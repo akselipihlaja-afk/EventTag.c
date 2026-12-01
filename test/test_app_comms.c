@@ -5,6 +5,7 @@
 #include "ruuvi_boards.h"
 #include "ruuvi_endpoints.h"
 #include "mock_app_heartbeat.h"
+#include "mock_app_button.h"
 #include "mock_app_led.h"
 #include "mock_app_sensor.h"
 #include "mock_ruuvi_driver_error.h"
