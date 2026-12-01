@@ -57,6 +57,7 @@ bool eventtag_time_set (uint32_t utc_s)
     {
         return false;
     }
+
     m_utc_uptime_ms = ri_rtc_millis();
     m_utc_base = utc_s;
     return true;
@@ -64,7 +65,7 @@ bool eventtag_time_set (uint32_t utc_s)
 
 static uint16_t eventtag_slot (uint32_t sequence)
 {
-    return (uint16_t) (((sequence - 1U) % EVENTTAG_HISTORY_CAPACITY) + 1U);
+    return (uint16_t) ( ( (sequence - 1U) % EVENTTAG_HISTORY_CAPACITY) + 1U);
 }
 
 rd_status_t eventtag_storage_init (void)
@@ -74,14 +75,16 @@ rd_status_t eventtag_storage_init (void)
 #if defined(CEEDLING)
     memset (m_test_history, 0, sizeof (m_test_history));
 #elif RT_FLASH_ENABLED
+
     for (uint16_t slot = 1U; slot <= EVENTTAG_HISTORY_CAPACITY; ++slot)
     {
         eventtag_event_t event = {0};
         const rd_status_t status = rt_flash_load (EVENTTAG_FILE, slot, &event, sizeof (event));
+
         if (RD_SUCCESS == status)
         {
             if (event.sequence != 0U && eventtag_slot (event.sequence) == slot
-                && event.sequence > m_eventtag_count)
+                    && event.sequence > m_eventtag_count)
             {
                 m_eventtag_count = event.sequence;
             }
@@ -92,6 +95,7 @@ rd_status_t eventtag_storage_init (void)
             return status;
         }
     }
+
 #else
     return RD_ERROR_NOT_ENABLED;
 #endif
@@ -102,18 +106,21 @@ rd_status_t eventtag_storage_init (void)
 bool eventtag_event_get (uint32_t sequence, eventtag_event_t * event)
 {
     if (NULL == event || 0U == sequence || sequence > m_eventtag_count
-        || m_eventtag_count - sequence >= EVENTTAG_HISTORY_CAPACITY)
+            || m_eventtag_count - sequence >= EVENTTAG_HISTORY_CAPACITY)
     {
         return false;
     }
+
 #if defined(CEEDLING)
     *event = m_test_history[eventtag_slot (sequence) - 1U];
 #elif RT_FLASH_ENABLED
+
     if (RD_SUCCESS != rt_flash_load (EVENTTAG_FILE, eventtag_slot (sequence),
                                      event, sizeof (*event)))
     {
         return false;
     }
+
 #else
     return false;
 #endif
@@ -128,31 +135,42 @@ static bool eventtag_store (uint64_t uptime_ms)
     {
         return false;
     }
+
     eventtag_event_t event = {0};
     event.uptime_ms = uptime_ms;
     event.sequence = m_eventtag_count + 1U;
+
     if (eventtag_time_valid() && uptime_ms >= m_utc_uptime_ms)
     {
         const uint64_t utc = (uint64_t) m_utc_base + (uptime_ms - m_utc_uptime_ms) / 1000U;
+
         if (utc <= UINT32_MAX) { event.utc_s = (uint32_t) utc; }
     }
+
 #if defined(CEEDLING)
     m_test_history[eventtag_slot (event.sequence) - 1U] = event;
 #elif RT_FLASH_ENABLED
+
     while (rt_flash_busy()) { ri_yield(); }
+
     const rd_status_t status = rt_flash_store (EVENTTAG_FILE, eventtag_slot (event.sequence),
                                &event, sizeof (event));
+
     if (RD_SUCCESS != status) { return false; }
+
     while (rt_flash_busy()) { ri_yield(); }
+
     eventtag_event_t verify = {0};
+
     if (RD_SUCCESS != rt_flash_load (EVENTTAG_FILE, eventtag_slot (event.sequence),
                                      &verify, sizeof (verify))
-        || verify.sequence != event.sequence || verify.utc_s != event.utc_s
-        || verify.uptime_ms != event.uptime_ms)
+            || verify.sequence != event.sequence || verify.utc_s != event.utc_s
+            || verify.uptime_ms != event.uptime_ms)
     {
         m_storage_ready = false;
         return false;
     }
+
 #else
     return false;
 #endif
@@ -166,6 +184,7 @@ static uint64_t m_eventtag_press_ms;
 static void eventtag_button_edge (bool activated)
 {
     const uint64_t now = ri_rtc_millis();
+
     if (activated)
     {
         if (!m_eventtag_pressed)
@@ -178,8 +197,9 @@ static void eventtag_button_edge (bool activated)
     {
         m_eventtag_pressed = false;
         const uint64_t duration = now - m_eventtag_press_ms;
+
         if (duration >= 30U && duration < APP_BUTTON_LONG_PRESS_TIME_MS
-            && m_eventtag_count < UINT32_MAX)
+                && m_eventtag_count < UINT32_MAX)
         {
             if (eventtag_store (m_eventtag_press_ms))
             {
