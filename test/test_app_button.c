@@ -36,7 +36,6 @@ void tearDown (void)
 void test_factory_reset (void)
 {
     app_heartbeat_stop_ExpectAndReturn (RD_SUCCESS);
-    app_log_purge_flash_Expect();
     ri_power_enter_bootloader_Expect();
     ri_power_reset_Expect();
     factory_reset (NULL, 0);
@@ -152,10 +151,13 @@ void test_eventtag_short_press_records_event (void)
     const ri_gpio_slope_t inactive = (RI_GPIO_HIGH == states[0])
                                     ? RI_GPIO_SLOPE_HITOLO : RI_GPIO_SLOPE_LOTOHI;
     ri_gpio_evt_t evt = {.pin = RB_BUTTON_ENABLE_CONFIG, .slope = active};
+    TEST_ASSERT_EQUAL (RD_SUCCESS, eventtag_storage_init());
     const uint32_t before = eventtag_event_count();
     eventtag_event_t event = {0};
 
     ri_rtc_millis_StopIgnore();
+    ri_rtc_millis_ExpectAndReturn (0);
+    TEST_ASSERT_TRUE (eventtag_time_set (1800000000U));
     ri_rtc_millis_ExpectAndReturn (1000);
     app_led_interaction_signal_Expect (true);
     ri_timer_stop_ExpectAndReturn (m_button_timer, RD_SUCCESS);
@@ -173,6 +175,7 @@ void test_eventtag_short_press_records_event (void)
     TEST_ASSERT_TRUE (eventtag_event_get (before + 1U, &event));
     TEST_ASSERT_EQUAL_UINT32 (before + 1U, event.sequence);
     TEST_ASSERT_EQUAL_UINT64 (1000, event.uptime_ms);
+    TEST_ASSERT_EQUAL_UINT32 (1800000001U, event.utc_s);
     TEST_ASSERT_FALSE (eventtag_event_get (0, &event));
     TEST_ASSERT_FALSE (eventtag_event_get (before + 2U, &event));
 }
