@@ -107,7 +107,9 @@ void setup (void)
     err_code |= ri_yield_low_power_enable (true);
     err_code |= rt_flash_init();
 #ifndef CEEDLING
+
     if (RT_FLASH_ENABLED) { err_code |= eventtag_storage_init(); }
+
 #endif
     err_code |= app_led_init();
     app_led_error_signal (true);
