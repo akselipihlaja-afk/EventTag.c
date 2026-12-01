@@ -361,8 +361,8 @@ static void config_cleanup_on_disconnect (void)
  */
 static uint32_t eventtag_read_u32 (const uint8_t * p)
 {
-    return (uint32_t) p[0] | ((uint32_t) p[1] << 8U)
-           | ((uint32_t) p[2] << 16U) | ((uint32_t) p[3] << 24U);
+    return (uint32_t) p[0] | ( (uint32_t) p[1] << 8U)
+           | ( (uint32_t) p[2] << 16U) | ( (uint32_t) p[3] << 24U);
 }
 
 static void eventtag_write_le (uint8_t * p, uint64_t value, uint8_t size)
@@ -383,6 +383,7 @@ static void eventtag_gatt_reply (const uint8_t * request, uint16_t length)
     msg.data[4] = 0U;
     msg.data_length = 5U;
     msg.repeat_count = 1U;
+
     if (!m_config_enabled_on_curr_conn)
     {
         msg.data[4] = 1U; /* unauthorized */
@@ -398,8 +399,8 @@ static void eventtag_gatt_reply (const uint8_t * request, uint16_t length)
     {
         const uint32_t newest = eventtag_event_count();
         const uint32_t oldest = newest > EVENTTAG_HISTORY_CAPACITY
-                               ? newest - EVENTTAG_HISTORY_CAPACITY + 1U
-                               : (newest != 0U ? 1U : 0U);
+                                ? newest - EVENTTAG_HISTORY_CAPACITY + 1U
+                                : (newest != 0U ? 1U : 0U);
         eventtag_write_le (&msg.data[5], newest, 4U);
         eventtag_write_le (&msg.data[9], oldest, 4U);
         msg.data[13] = eventtag_time_valid() ? 1U : 0U;
@@ -408,6 +409,7 @@ static void eventtag_gatt_reply (const uint8_t * request, uint16_t length)
     else if (3U == request[3] && 8U == length)
     {
         eventtag_event_t event = {0};
+
         if (eventtag_event_get (eventtag_read_u32 (&request[4]), &event))
         {
             eventtag_write_le (&msg.data[5], event.sequence, 4U);
@@ -418,18 +420,21 @@ static void eventtag_gatt_reply (const uint8_t * request, uint16_t length)
         else { msg.data[4] = 3U; }
     }
     else { msg.data[4] = 2U; }
+
     (void) rt_gatt_send_asynchronous (&msg);
 }
 
 TESTABLE_STATIC void handle_gatt_data (void * p_data, uint16_t data_len)
 {
     const uint8_t * request = (const uint8_t *) p_data;
+
     if (NULL != request && data_len >= 4U && request[0] == 0x45U
-        && request[1] == 0x54U && request[2] == 1U)
+            && request[1] == 0x54U && request[2] == 1U)
     {
         eventtag_gatt_reply (request, data_len);
         return;
     }
+
     handle_comms (&rt_gatt_send_asynchronous, p_data, data_len);
 }
 
