@@ -12,7 +12,11 @@
 #include "ruuvi_interface_log.h"
 #include "ruuvi_interface_scheduler.h"
 #include "ruuvi_interface_timer.h"
+#include "ruuvi_interface_rtc.h"
 #include "ruuvi_task_button.h"
+#include "ruuvi_task_flash.h"
+#include "ruuvi_interface_yield.h"
+#include <string.h>
 
 /**
  * @addtogroup app_button
@@ -25,7 +29,191 @@
  * @copyright Ruuvi Innovations Ltd, license BSD-3-Clause.
  */
 
+/* Separate FDS file: never use raw flash addresses. Each record is updated
+ * atomically by FDS. Verify the record after the asynchronous write.
+ */
+#define EVENTTAG_FILE 0xE7U
+static uint32_t m_eventtag_count;
+static bool m_storage_ready;
+static uint32_t m_utc_base;
+static uint64_t m_utc_uptime_ms;
+#if defined(CEEDLING)
+static eventtag_event_t m_test_history[EVENTTAG_HISTORY_CAPACITY];
+#endif
+
+uint32_t eventtag_event_count (void)
+{
+    return m_eventtag_count;
+}
+
+bool eventtag_time_valid (void)
+{
+    return m_utc_base != 0U;
+}
+
+bool eventtag_time_set (uint32_t utc_s)
+{
+    if (utc_s < 1577836800UL || utc_s > 4102444799UL)
+    {
+        return false;
+    }
+
+    m_utc_uptime_ms = ri_rtc_millis();
+    m_utc_base = utc_s;
+    return true;
+}
+
+static uint16_t eventtag_slot (uint32_t sequence)
+{
+    return (uint16_t) ( ( (sequence - 1U) % EVENTTAG_HISTORY_CAPACITY) + 1U);
+}
+
+rd_status_t eventtag_storage_init (void)
+{
+    m_utc_base = 0U;
+    m_eventtag_count = 0U;
+#if defined(CEEDLING)
+    memset (m_test_history, 0, sizeof (m_test_history));
+#elif RT_FLASH_ENABLED
+
+    for (uint16_t slot = 1U; slot <= EVENTTAG_HISTORY_CAPACITY; ++slot)
+    {
+        eventtag_event_t event = {0};
+        const rd_status_t status = rt_flash_load (EVENTTAG_FILE, slot, &event, sizeof (event));
+
+        if (RD_SUCCESS == status)
+        {
+            if (event.sequence != 0U && eventtag_slot (event.sequence) == slot
+                    && event.sequence > m_eventtag_count)
+            {
+                m_eventtag_count = event.sequence;
+            }
+        }
+        else if (RD_ERROR_NOT_FOUND != status)
+        {
+            m_storage_ready = false;
+            return status;
+        }
+    }
+
+#else
+    return RD_ERROR_NOT_ENABLED;
+#endif
+    m_storage_ready = true;
+    return RD_SUCCESS;
+}
+
+bool eventtag_event_get (uint32_t sequence, eventtag_event_t * event)
+{
+    if (NULL == event || 0U == sequence || sequence > m_eventtag_count
+            || m_eventtag_count - sequence >= EVENTTAG_HISTORY_CAPACITY)
+    {
+        return false;
+    }
+
+#if defined(CEEDLING)
+    *event = m_test_history[eventtag_slot (sequence) - 1U];
+#elif RT_FLASH_ENABLED
+
+    if (RD_SUCCESS != rt_flash_load (EVENTTAG_FILE, eventtag_slot (sequence),
+                                     event, sizeof (*event)))
+    {
+        return false;
+    }
+
+#else
+    return false;
+#endif
+    return event->sequence == sequence;
+}
+
 #if RB_BUTTONS_NUMBER
+
+static bool eventtag_store (uint64_t uptime_ms)
+{
+    if (!m_storage_ready || m_eventtag_count == UINT32_MAX)
+    {
+        return false;
+    }
+
+    eventtag_event_t event = {0};
+    event.uptime_ms = uptime_ms;
+    event.sequence = m_eventtag_count + 1U;
+
+    if (eventtag_time_valid() && uptime_ms >= m_utc_uptime_ms)
+    {
+        const uint64_t utc = (uint64_t) m_utc_base + (uptime_ms - m_utc_uptime_ms) / 1000U;
+
+        if (utc <= UINT32_MAX) { event.utc_s = (uint32_t) utc; }
+    }
+
+#if defined(CEEDLING)
+    m_test_history[eventtag_slot (event.sequence) - 1U] = event;
+#elif RT_FLASH_ENABLED
+
+    while (rt_flash_busy()) { ri_yield(); }
+
+    const rd_status_t status = rt_flash_store (EVENTTAG_FILE, eventtag_slot (event.sequence),
+                               &event, sizeof (event));
+
+    if (RD_SUCCESS != status) { return false; }
+
+    while (rt_flash_busy()) { ri_yield(); }
+
+    eventtag_event_t verify = {0};
+
+    if (RD_SUCCESS != rt_flash_load (EVENTTAG_FILE, eventtag_slot (event.sequence),
+                                     &verify, sizeof (verify))
+            || verify.sequence != event.sequence || verify.utc_s != event.utc_s
+            || verify.uptime_ms != event.uptime_ms)
+    {
+        m_storage_ready = false;
+        return false;
+    }
+
+#else
+    return false;
+#endif
+    m_eventtag_count = event.sequence;
+    return true;
+}
+
+static bool m_eventtag_pressed;
+static uint64_t m_eventtag_press_ms;
+
+static void eventtag_button_edge (bool activated)
+{
+    const uint64_t now = ri_rtc_millis();
+
+    if (activated)
+    {
+        if (!m_eventtag_pressed)
+        {
+            m_eventtag_pressed = true;
+            m_eventtag_press_ms = now;
+        }
+    }
+    else if (m_eventtag_pressed)
+    {
+        m_eventtag_pressed = false;
+        const uint64_t duration = now - m_eventtag_press_ms;
+
+        if (duration >= 30U && duration < APP_BUTTON_LONG_PRESS_TIME_MS
+                && m_eventtag_count < UINT32_MAX)
+        {
+            if (eventtag_store (m_eventtag_press_ms))
+            {
+                ri_log (RI_LOG_LEVEL_INFO, "EventTag: button event recorded\r\n");
+            }
+            else
+            {
+                ri_log (RI_LOG_LEVEL_INFO, "EventTag: storage failed\r\n");
+                app_led_error_signal (true);
+            }
+        }
+    }
+}
+
 
 #ifndef CEEDLING
 static
@@ -54,7 +242,7 @@ static
 void factory_reset (void * p_event_data, uint16_t event_size)
 {
     app_heartbeat_stop();
-    app_log_purge_flash();
+    /* Preserve EventTag records when entering DFU. */
     // Execution stops here normally
     ri_power_enter_bootloader();
     // Reset on fail to enter BL
@@ -136,7 +324,11 @@ void button_handler (void * p_event_data, uint16_t event_size)
 
         if (RB_BUTTON_ENABLE_CONFIG == p_evt->pin)
         {
-            handle_enable_config_button (p_evt->slope == activation);
+            if (RI_GPIO_SLOPE_UNKNOWN != activation)
+            {
+                eventtag_button_edge (p_evt->slope == activation);
+                handle_enable_config_button (p_evt->slope == activation);
+            }
         }
     }
 }

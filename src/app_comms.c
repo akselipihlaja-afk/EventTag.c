@@ -1,5 +1,6 @@
 #include "app_config.h"
 #include "app_comms.h"
+#include "app_button.h"
 #include "app_heartbeat.h"
 #include "app_led.h"
 #include "app_sensor.h"
@@ -353,8 +354,87 @@ static void config_cleanup_on_disconnect (void)
 
 #if APP_GATT_ENABLED
 
+/* EventTag protocol over existing Nordic UART Service.
+ * Request: 45 54 01 opcode [uint32 LE].
+ * Reply:   45 54 01 opcode status [payload], at most 20 bytes.
+ * Only the physically enabled configuration connection may access history.
+ */
+static uint32_t eventtag_read_u32 (const uint8_t * p)
+{
+    return (uint32_t) p[0] | ( (uint32_t) p[1] << 8U)
+           | ( (uint32_t) p[2] << 16U) | ( (uint32_t) p[3] << 24U);
+}
+
+static void eventtag_write_le (uint8_t * p, uint64_t value, uint8_t size)
+{
+    for (uint8_t i = 0; i < size; ++i)
+    {
+        p[i] = (uint8_t) (value >> (8U * i));
+    }
+}
+
+static void eventtag_gatt_reply (const uint8_t * request, uint16_t length)
+{
+    ri_comm_message_t msg = {0};
+    msg.data[0] = 0x45U;
+    msg.data[1] = 0x54U;
+    msg.data[2] = 1U;
+    msg.data[3] = request[3];
+    msg.data[4] = 0U;
+    msg.data_length = 5U;
+    msg.repeat_count = 1U;
+
+    if (!m_config_enabled_on_curr_conn)
+    {
+        msg.data[4] = 1U; /* unauthorized */
+    }
+    else if (1U == request[3] && 8U == length)
+    {
+        if (!eventtag_time_set (eventtag_read_u32 (&request[4])))
+        {
+            msg.data[4] = 2U;
+        }
+    }
+    else if (2U == request[3] && 4U == length)
+    {
+        const uint32_t newest = eventtag_event_count();
+        const uint32_t oldest = newest > EVENTTAG_HISTORY_CAPACITY
+                                ? newest - EVENTTAG_HISTORY_CAPACITY + 1U
+                                : (newest != 0U ? 1U : 0U);
+        eventtag_write_le (&msg.data[5], newest, 4U);
+        eventtag_write_le (&msg.data[9], oldest, 4U);
+        msg.data[13] = eventtag_time_valid() ? 1U : 0U;
+        msg.data_length = 14U;
+    }
+    else if (3U == request[3] && 8U == length)
+    {
+        eventtag_event_t event = {0};
+
+        if (eventtag_event_get (eventtag_read_u32 (&request[4]), &event))
+        {
+            eventtag_write_le (&msg.data[5], event.sequence, 4U);
+            eventtag_write_le (&msg.data[9], event.utc_s, 4U);
+            eventtag_write_le (&msg.data[13], event.uptime_ms / 1000U, 4U);
+            msg.data_length = 17U;
+        }
+        else { msg.data[4] = 3U; }
+    }
+    else { msg.data[4] = 2U; }
+
+    (void) rt_gatt_send_asynchronous (&msg);
+}
+
 TESTABLE_STATIC void handle_gatt_data (void * p_data, uint16_t data_len)
 {
+    const uint8_t * request = (const uint8_t *) p_data;
+
+    if (NULL != request && data_len >= 4U && request[0] == 0x45U
+            && request[1] == 0x54U && request[2] == 1U)
+    {
+        eventtag_gatt_reply (request, data_len);
+        return;
+    }
+
     handle_comms (&rt_gatt_send_asynchronous, p_data, data_len);
 }
 

@@ -1,6 +1,8 @@
 #ifndef APP_BUTTON_H
 #define APP_BUTTON_H
 
+#include <stdint.h>
+#include <stdbool.h>
 #include "app_config.h"
 #include "ruuvi_boards.h"
 #include "ruuvi_driver_error.h"
@@ -38,6 +40,23 @@
  * @retval RD_ERROR_INVALID_STATE if RI_GPIO or RI_GPIO_INTERRUPT are not initialized.
  */
 rd_status_t app_button_init (void);
+
+/* EventTag records are accessed from the main scheduler context only.
+ * UTC zero indicates the clock was not synchronized when the event occurred.
+ */
+#define EVENTTAG_HISTORY_CAPACITY 1024U
+typedef struct
+{
+    uint64_t uptime_ms;
+    uint32_t sequence;
+    uint32_t utc_s;
+} eventtag_event_t;
+
+uint32_t eventtag_event_count (void);
+bool eventtag_event_get (uint32_t sequence, eventtag_event_t * event);
+rd_status_t eventtag_storage_init (void);
+bool eventtag_time_set (uint32_t utc_s);
+bool eventtag_time_valid (void);
 
 #ifdef CEEDLING
 typedef struct

@@ -154,8 +154,12 @@ void heartbeat (void * p_event, uint16_t event_size)
 #endif
     // Turn LED off before starting lengthy flash operations
     app_led_activity_signal (false);
+#ifdef CEEDLING
     err_code = app_log_process (&data);
     RD_ERROR_CHECK (err_code, ~RD_ERROR_FATAL);
+#else
+    /* EventTag reserves FDS space for button events, not periodic sensor logs. */
+#endif
 }
 
 /**
