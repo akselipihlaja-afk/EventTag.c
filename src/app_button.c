@@ -12,6 +12,7 @@
 #include "ruuvi_interface_log.h"
 #include "ruuvi_interface_scheduler.h"
 #include "ruuvi_interface_timer.h"
+#include "ruuvi_interface_rtc.h"
 #include "ruuvi_task_button.h"
 
 /**
@@ -25,7 +26,58 @@
  * @copyright Ruuvi Innovations Ltd, license BSD-3-Clause.
  */
 
+/* RAM-only prototype; no flash pages or bootloader changes. */
+static eventtag_event_t m_eventtag_history[EVENTTAG_HISTORY_CAPACITY];
+static uint32_t m_eventtag_count;
+
+uint32_t eventtag_event_count (void)
+{
+    return m_eventtag_count;
+}
+
+bool eventtag_event_get (uint32_t sequence, eventtag_event_t * event)
+{
+    if (NULL == event || 0U == sequence || sequence > m_eventtag_count
+        || m_eventtag_count - sequence >= EVENTTAG_HISTORY_CAPACITY)
+    {
+        return false;
+    }
+    *event = m_eventtag_history[(sequence - 1U) % EVENTTAG_HISTORY_CAPACITY];
+    return true;
+}
+
 #if RB_BUTTONS_NUMBER
+
+static bool m_eventtag_pressed;
+static uint64_t m_eventtag_press_ms;
+
+static void eventtag_button_edge (bool activated)
+{
+    const uint64_t now = ri_rtc_millis();
+    if (activated)
+    {
+        if (!m_eventtag_pressed)
+        {
+            m_eventtag_pressed = true;
+            m_eventtag_press_ms = now;
+        }
+    }
+    else if (m_eventtag_pressed)
+    {
+        m_eventtag_pressed = false;
+        const uint64_t duration = now - m_eventtag_press_ms;
+        if (duration >= 30U && duration < APP_BUTTON_LONG_PRESS_TIME_MS
+            && m_eventtag_count < UINT32_MAX)
+        {
+            eventtag_event_t * event =
+                &m_eventtag_history[m_eventtag_count % EVENTTAG_HISTORY_CAPACITY];
+            event->uptime_ms = m_eventtag_press_ms;
+            event->sequence = ++m_eventtag_count;
+            ri_log (RI_LOG_LEVEL_INFO, "EventTag: button event recorded\r\n");
+        }
+    }
+}
+
 
 #ifndef CEEDLING
 static
@@ -136,7 +188,11 @@ void button_handler (void * p_event_data, uint16_t event_size)
 
         if (RB_BUTTON_ENABLE_CONFIG == p_evt->pin)
         {
-            handle_enable_config_button (p_evt->slope == activation);
+            if (RI_GPIO_SLOPE_UNKNOWN != activation)
+            {
+                eventtag_button_edge (p_evt->slope == activation);
+                handle_enable_config_button (p_evt->slope == activation);
+            }
         }
     }
 }
