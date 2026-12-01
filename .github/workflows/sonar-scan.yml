@@ -14,7 +14,7 @@ on:
 jobs:
   sonar-scan:
     # The type of runner that the job will run on
-    runs-on: ubuntu-latest
+    runs-on: ubuntu-22.04
     env:
       FORCE_JAVASCRIPT_ACTIONS_TO_NODE24: true
 
@@ -34,7 +34,7 @@ jobs:
     - name: Download Nordic SDK
       run: |
         if [ ! -d "nRF5_SDK_15.3.0_59ac345/modules" ]; then
-          wget -q https://storage.ruuvi.com/nRF5_SDK_15.3.0_59ac345.zip
+          curl --fail --location --retry 3 --connect-timeout 20 -o nRF5_SDK_15.3.0_59ac345.zip 'https://files.nordicsemi.com/artifactory/nRF5-SDK/external/nRF5_SDK_v15.x.x/nRF5_SDK_15.3.0_59ac345.zip' || curl --fail --location --retry 2 -o nRF5_SDK_15.3.0_59ac345.zip 'https://storage.ruuvi.com/nRF5_SDK_15.3.0_59ac345.zip'
           unzip -q nRF5_SDK_15.3.0_59ac345.zip
         fi
 
